@@ -1,0 +1,138 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Strava GPT Bridge",
+    "version": "1.0.0",
+    "description": "A bridge API for connecting a Custom GPT Action to Strava activity data."
+  },
+  "servers": [
+    {
+      "url": "https://YOUR-DEPLOYED-DOMAIN"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Health check",
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/athlete": {
+      "get": {
+        "operationId": "getAthlete",
+        "summary": "Get athlete profile",
+        "responses": {
+          "200": {
+            "description": "Athlete profile"
+          }
+        }
+      }
+    },
+    "/activities": {
+      "get": {
+        "operationId": "listActivities",
+        "summary": "List recent activities",
+        "parameters": [
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 10,
+              "minimum": 1,
+              "maximum": 50
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 1,
+              "minimum": 1
+            }
+          },
+          {
+            "name": "sport_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recent activities"
+          }
+        }
+      }
+    },
+    "/activities/latest": {
+      "get": {
+        "operationId": "latestActivity",
+        "summary": "Get latest activity",
+        "parameters": [
+          {
+            "name": "sport_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Latest activity"
+          }
+        }
+      }
+    },
+    "/activities/{activity_id}": {
+      "get": {
+        "operationId": "activityDetail",
+        "summary": "Get activity detail",
+        "parameters": [
+          {
+            "name": "activity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity detail"
+          }
+        }
+      }
+    },
+    "/activities/{activity_id}/laps": {
+      "get": {
+        "operationId": "activityLaps",
+        "summary": "Get activity laps",
+        "parameters": [
+          {
+            "name": "activity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Activity laps"
+          }
+        }
+      }
+    }
+  }
+}

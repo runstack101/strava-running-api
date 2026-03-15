@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 app = FastAPI(
     title="Strava GPT Bridge",
-    version="1.0.0",
+    version="1.0.1",
     description="A small FastAPI bridge between Strava and a Custom GPT Action.",
 )
 
@@ -22,6 +22,10 @@ TOKEN_URL = "https://www.strava.com/oauth/token"
 
 # In-memory cache to avoid refreshing every request.
 _token_cache: Dict[str, Any] = {"access_token": None, "expires_at": 0}
+
+# Faster fail for GPT Actions / Render cold starts
+TOKEN_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+STRAVA_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
 
 
 def _require_env() -> None:
@@ -51,6 +55,8 @@ async def get_access_token() -> str:
     now = int(time.time())
     cached_token = _token_cache.get("access_token")
     expires_at = int(_token_cache.get("expires_at") or 0)
+
+    # Reuse token if still valid for at least another minute
     if cached_token and expires_at - 60 > now:
         return str(cached_token)
 
@@ -61,8 +67,26 @@ async def get_access_token() -> str:
         "grant_type": "refresh_token",
     }
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
-        resp = await client.post(TOKEN_URL, data=payload)
+    try:
+        async with httpx.AsyncClient(timeout=TOKEN_TIMEOUT) as client:
+            resp = await client.post(TOKEN_URL, data=payload)
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "error": "token_refresh_timeout",
+                "message": "Timed out while refreshing Strava access token.",
+            },
+        )
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error": "token_refresh_request_failed",
+                "message": str(e),
+            },
+        )
+
     if resp.status_code >= 400:
         raise HTTPException(
             status_code=502,
@@ -82,8 +106,33 @@ async def get_access_token() -> str:
 async def strava_get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
     token = await get_access_token()
     headers = {"Authorization": f"Bearer {token}"}
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        resp = await client.get(f"{STRAVA_BASE_URL}{path}", headers=headers, params=params)
+
+    try:
+        async with httpx.AsyncClient(timeout=STRAVA_TIMEOUT) as client:
+            resp = await client.get(
+                f"{STRAVA_BASE_URL}{path}",
+                headers=headers,
+                params=params,
+            )
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail={
+                "error": "strava_api_timeout",
+                "path": path,
+                "message": "Timed out while calling Strava API.",
+            },
+        )
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "error": "strava_api_request_failed",
+                "path": path,
+                "message": str(e),
+            },
+        )
+
     if resp.status_code >= 400:
         raise HTTPException(
             status_code=502,
@@ -94,6 +143,7 @@ async def strava_get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
                 "response": resp.text,
             },
         )
+
     return resp.json()
 
 
@@ -150,8 +200,8 @@ def simplify_activity(a: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @app.get("/health")
-async def health() -> Dict[str, str]:
-    return {"status": "ok"}
+async def health() -> Dict[str, bool]:
+    return {"ok": True}
 
 
 @app.get("/athlete")
@@ -176,14 +226,20 @@ async def list_activities(
     params: Dict[str, Any] = {"per_page": per_page, "page": page}
     activities = await strava_get("/athlete/activities", params=params)
     items = [simplify_activity(a) for a in activities]
+
     if sport_type:
-        items = [a for a in items if (a.get("sport_type") or "").lower() == sport_type.lower()]
+        items = [
+            a for a in items
+            if (a.get("sport_type") or "").lower() == sport_type.lower()
+        ]
+
     return {"count": len(items), "activities": items}
 
 
 @app.get("/activities/latest")
 async def latest_activity(sport_type: Optional[str] = Query(default=None)) -> Any:
-    data = await list_activities(per_page=20, page=1, sport_type=sport_type)
+    # Keep this small for faster GPT Action calls
+    data = await list_activities(per_page=5, page=1, sport_type=sport_type)
     if not data["activities"]:
         raise HTTPException(status_code=404, detail="No matching activities found.")
     return data["activities"][0]
@@ -205,6 +261,7 @@ async def activity_detail(activity_id: int) -> Any:
 async def activity_laps(activity_id: int) -> Any:
     laps = await strava_get(f"/activities/{activity_id}/laps")
     cleaned: List[Dict[str, Any]] = []
+
     for lap in laps:
         cleaned.append(
             {
@@ -219,6 +276,7 @@ async def activity_laps(activity_id: int) -> Any:
                 "elevation_gain_m": lap.get("total_elevation_gain"),
             }
         )
+
     return {"activity_id": activity_id, "laps": cleaned}
 
 
